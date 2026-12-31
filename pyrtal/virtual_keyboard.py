@@ -146,6 +146,7 @@ class VirtualKeyboard:
 
     def disconnect(self):
         self._held.clear()
+        self._keysym_map.clear()
         if self._keyboard is not None:
             try:
                 self._keyboard.destroy()
