@@ -281,6 +281,7 @@ async def main():
         gs = GlobalShortcuts(bus)
         bus.export(OBJECT_PATH, gs)
         dialogs = AccessDialogs(bus)
+        frontend.on_change.append(dialogs.close_all)
         bus.export(OBJECT_PATH, Access(dialogs))
         if RemoteDesktop is not None:
             bus.export(OBJECT_PATH, RemoteDesktop(bus, dialogs, frontend, OBJECT_PATH, args.layout))

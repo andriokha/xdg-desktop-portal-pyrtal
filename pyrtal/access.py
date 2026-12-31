@@ -25,11 +25,12 @@ class AccessDialogs:
     def __init__(self, bus):
         self.bus = bus
         self.on_open: Callable[[], None] | None = None
-        self._open = 0
+        # Requests whose dialog is open, by handle
+        self._requests: dict[str, XdpRequest] = {}
 
     @property
     def is_open(self) -> bool:
-        return self._open > 0
+        return bool(self._requests)
 
     async def show(self, body: list) -> tuple[Message, bool]:
         """Show a dialog and wait for the answer. body is the arguments of AccessDialog.
@@ -38,11 +39,11 @@ class AccessDialogs:
         """
         handle = body[0]
         # Lets xdg-desktop-portal cancel while the dialog is open, e.g. if the application quits
-        request = XdpRequest(handle, lambda: self._close(handle))
+        request = XdpRequest(handle, lambda: self._close_backend_dialog(handle))
         self.bus.export(handle, request)
-        self._open += 1
+        self._requests[handle] = request
         try:
-            if self._open == 1:
+            if len(self._requests) == 1:
                 logger.info("Permission dialog open, typing is paused")
             if self.on_open is not None:
                 self.on_open()
@@ -56,14 +57,25 @@ class AccessDialogs:
                 body=body,
             ))
         finally:
-            self._open -= 1
-            if self._open == 0:
+            del self._requests[handle]
+            if not self._requests:
                 logger.info("Permission dialog closed, typing can resume")
             self.bus.unexport(handle, request.interface)
         return reply, request.closed
 
-    def _close(self, handle: str):
-        """Close a dialog. The backend exports its request at the handle we gave it."""
+    def close(self, handle: str):
+        """Cancel a request and close its dialog, if it's still open."""
+        request = self._requests.get(handle)
+        if request is not None:
+            request.Close()
+
+    def close_all(self):
+        """Close the dialogs of an xdg-desktop-portal that is gone and can't close them itself."""
+        for handle in list(self._requests):
+            self.close(handle)
+
+    def _close_backend_dialog(self, handle: str):
+        """Tell the backend to close a dialog. The backend exports its request at the handle we gave it."""
         self.bus.send(Message(
             destination=ACCESS_BUS_NAME,
             path=handle,

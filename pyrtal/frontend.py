@@ -18,7 +18,7 @@ class Frontend:
         self.bus = bus
         # Unique bus name, or None if xdg-desktop-portal isn't running
         self.owner: str | None = None
-        self.on_change: Callable[[], None] | None = None
+        self.on_change: list[Callable[[], None]] = []
         self._changed = False
 
     async def watch(self):
@@ -57,5 +57,5 @@ class Frontend:
         self._changed = True
         self.owner = msg.body[2] or None
         logger.debug("%s is now owned by %s", FRONTEND_BUS_NAME, self.owner)
-        if self.on_change is not None:
-            self.on_change()
+        for callback in self.on_change:
+            callback()

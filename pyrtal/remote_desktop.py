@@ -23,6 +23,9 @@ class RemoteDesktopSession(XdpSession):
         self.devices = DEVICE_KEYBOARD
         # Whether the user allowed this session to type
         self.allowed = False
+        # Handles of the Start requests that are waiting for the user. There can
+        # be several: xdg-desktop-portal only refuses another Start after one succeeds.
+        self.requests: set[str] = set()
 
 
 class RemoteDesktop(ServiceInterface):
@@ -41,7 +44,7 @@ class RemoteDesktop(ServiceInterface):
         self._interrupted: dict[str, float] = {}
         self._path = path
         self._frontend = frontend
-        self._frontend.on_change = self._close_all_sessions
+        self._frontend.on_change.append(self._close_all_sessions)
         self.bus.add_message_handler(self._check_caller)
         logger.info("Portal created with layout '%s'", layout)
 
@@ -66,6 +69,8 @@ class RemoteDesktop(ServiceInterface):
             return
         del self._sessions[session.path]
         self._interrupted.pop(session.path, None)
+        for handle in session.requests:
+            self._dialogs.close(handle)
         if session.allowed:
             # The session can't release its keys any more
             self._vkbd.release_all()
@@ -154,11 +159,16 @@ class RemoteDesktop(ServiceInterface):
             logger.warning("Start for unknown session %s", session_handle)
             return [2, {}]
 
-        response = await self._ask_user(handle, app_id, parent_window)
+        session.requests.add(handle)
+        try:
+            response = await self._ask_user(handle, app_id, parent_window)
+        finally:
+            session.requests.discard(handle)
         if response != 0:
             return [response, {}]
 
-        # Nothing would disconnect the keyboard again if the session is gone
+        # The user may have chosen "Allow" just before the dialog was closed with its
+        # session. Nothing would disconnect the keyboard again then.
         if self._sessions.get(session_handle) is not session:
             logger.info("Session closed while the permission dialog was open")
             return [2, {}]
