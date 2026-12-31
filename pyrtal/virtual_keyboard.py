@@ -22,6 +22,8 @@ class VirtualKeyboard:
         self._registry = None
         self._keyboard = None
         self._keysym_map: dict[int, tuple[int, int]] = {}
+        # Pressed keysyms, and the evdev keycode and modifiers used for each
+        self._held: dict[int, tuple[int, int]] = {}
 
     def connect(self, layout: str = "us") -> bool:
         if self._display is not None:
@@ -102,6 +104,11 @@ class VirtualKeyboard:
         if self._keyboard is None:
             return
 
+        if state != WL_KEYBOARD_KEY_STATE_PRESSED:
+            self._release(keysym)
+            self._display.flush()
+            return
+
         entry = self._keysym_map.get(keysym)
         if entry is None:
             logger.debug("send_keysym: No keycode mapping for keysym 0x%x", keysym)
@@ -109,20 +116,36 @@ class VirtualKeyboard:
 
         keycode, mod_mask = entry
         evdev_keycode = keycode - 8
-        timestamp = int(time.monotonic() * 1000) & 0xFFFFFFFF
-
-        if state == WL_KEYBOARD_KEY_STATE_PRESSED:
-            if mod_mask:
-                self._keyboard.modifiers(mod_mask, 0, 0, 0)
-            self._keyboard.key(timestamp, evdev_keycode, WL_KEYBOARD_KEY_STATE_PRESSED)
-        else:
-            self._keyboard.key(timestamp, evdev_keycode, WL_KEYBOARD_KEY_STATE_RELEASED)
-            if mod_mask:
-                self._keyboard.modifiers(0, 0, 0, 0)
-
+        if mod_mask:
+            self._keyboard.modifiers(mod_mask, 0, 0, 0)
+        self._keyboard.key(self._timestamp(), evdev_keycode, WL_KEYBOARD_KEY_STATE_PRESSED)
+        self._held[keysym] = (evdev_keycode, mod_mask)
         self._display.flush()
 
+    def release_all(self):
+        """Release every key that is still pressed."""
+        if self._keyboard is None or not self._held:
+            return
+        for keysym in list(self._held):
+            self._release(keysym)
+        self._display.flush()
+
+    def _release(self, keysym: int):
+        # Not held if the press was dropped, or if release_all() got there first
+        held = self._held.pop(keysym, None)
+        if held is None:
+            return
+        evdev_keycode, mod_mask = held
+        self._keyboard.key(self._timestamp(), evdev_keycode, WL_KEYBOARD_KEY_STATE_RELEASED)
+        if mod_mask:
+            self._keyboard.modifiers(0, 0, 0, 0)
+
+    @staticmethod
+    def _timestamp() -> int:
+        return int(time.monotonic() * 1000) & 0xFFFFFFFF
+
     def disconnect(self):
+        self._held.clear()
         if self._keyboard is not None:
             try:
                 self._keyboard.destroy()

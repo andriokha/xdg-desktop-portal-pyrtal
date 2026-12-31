@@ -13,6 +13,7 @@ from dbus_fast.message import Message
 from dbus_fast.aio import MessageBus
 from dbus_fast.constants import BusType, MessageType
 
+from .access import Access, AccessDialogs
 from .global_shortcuts import GlobalShortcuts
 try:
     from .remote_desktop import RemoteDesktop
@@ -80,7 +81,7 @@ def cmd_install():
     if 'portal' not in portal_config:
         portal_config['portal'] = {}
     portal_config['portal']['DBusName'] = 'org.freedesktop.impl.portal.desktop.Pyrtal'
-    portal_config['portal']['Interfaces'] = 'org.freedesktop.impl.portal.GlobalShortcuts;org.freedesktop.impl.portal.RemoteDesktop'
+    portal_config['portal']['Interfaces'] = 'org.freedesktop.impl.portal.Access;org.freedesktop.impl.portal.GlobalShortcuts;org.freedesktop.impl.portal.RemoteDesktop'
     with open(portal_file, 'w') as f:
         portal_config.write(f)
     print(f'Wrote {portal_file}')
@@ -114,6 +115,8 @@ def cmd_install():
             conf['preferred'] = {}
             conf['preferred']['default'] = 'gtk'
         conf['preferred']['org.freedesktop.impl.portal.RemoteDesktop'] = 'pyrtal'
+        # Always ours, so that Remote Desktop can stop typing while a permission dialog is open
+        conf['preferred']['org.freedesktop.impl.portal.Access'] = 'pyrtal'
         if not is_hyprland:
             conf['preferred']['org.freedesktop.impl.portal.GlobalShortcuts'] = 'pyrtal'
         with open(local_conf_file, 'w') as f:
@@ -274,8 +277,10 @@ async def main():
         await bus.request_name(BUS_NAME)
         gs = GlobalShortcuts(bus)
         bus.export(OBJECT_PATH, gs)
+        dialogs = AccessDialogs(bus)
+        bus.export(OBJECT_PATH, Access(dialogs))
         if RemoteDesktop is not None:
-            bus.export(OBJECT_PATH, RemoteDesktop(bus, args.layout))
+            bus.export(OBJECT_PATH, RemoteDesktop(bus, dialogs, args.layout))
         else:
             logger.warning("RemoteDesktop portal disabled (install pywayland and xkbcommon to enable): %s", _remote_desktop_error)
         bus.export(OBJECT_PATH, Pyrtal(gs))

@@ -13,6 +13,9 @@ Can be used standalone to implement all supported portals or selectively pick th
   - requires `xdg-desktop-portal-gtk` for the permission dialog
   - only supports keysym replay
   - should work with wide range of Latin characters (defaults to `--layout=eu`)
+- Access
+  - permission prompts of other portals, such as Camera, Location, Screenshot and Wallpaper
+  - passed on to `xdg-desktop-portal-gtk`, so that Remote Desktop can stop typing while one is open
 
 Known to work on:
   - wlroots (labwc, Sway etc.)
@@ -25,7 +28,7 @@ Known to work on:
 - `dbus-fast`
 - `pywayland` (optional, required for Remote Desktop) 
 - `xkbcommon` (optional, required for Remote Desktop)
-- `xdg-desktop-portal-gtk` (optional, required for Remote Desktop)
+- `xdg-desktop-portal-gtk` (required for Remote Desktop and for permission prompts)
 
 ## Install
 
@@ -58,6 +61,8 @@ python3 -m pyrtal install
 You should be able to run `pyrtal` directly given `~/.local/bin` is in your _$PATH_ and it should immediately be activated for the current session.
 For global shortcuts to register you need to either logout and login again or restart the relevant programs.
 
+If you installed pyrtal before it handled the permission prompts of other portals, run `pyrtal install` again.
+
 ### Falling back to a virtual environment
 
 If your distribution's package manager doesn't provide `dbus-fast`, `pywayland`, or `xkbcommon`, you can always use a Python virtual environment. Example for Debian based distributions:
@@ -73,6 +78,10 @@ python3 -m pyrtal install
 ## Usage
 
 Remote Desktop asks for permission each time an application starts a session to type into other windows. If the dialog can't be shown, access is denied.
+
+While a permission dialog is open, pyrtal ignores key presses from all applications, so that an application you already allowed can't approve the dialog itself. If a dialog interrupts AutoType, the rest of the text isn't typed.
+
+This only covers pyrtal's own dialog and the permission prompts listed under Access above. An allowed application can still type into anything else that has focus, including file choosers, screen sharing pickers and terminals, so only allow applications you trust.
 
 ### List registered shortcuts
 ```sh
