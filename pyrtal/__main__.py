@@ -238,7 +238,7 @@ async def main():
     subparsers = parser.add_subparsers(dest="command")
 
     portal = subparsers.add_parser("portal", help="Run the D-Bus portal service")
-    portal.add_argument("--layout", default="eu", metavar="XKB_LAYOUT", help="XKB keyboard layout for virtual keyboard (default: us)")
+    portal.add_argument("--layout", default="eu", metavar="XKB_LAYOUT", help="XKB keyboard layout for virtual keyboard (default: %(default)s)")
     subparsers.add_parser("list", help="List all active shortcut sessions and their shortcuts")
 
     act = subparsers.add_parser("activate", help="Activate a specific shortcut")
