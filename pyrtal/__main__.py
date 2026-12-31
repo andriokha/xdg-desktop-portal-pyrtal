@@ -11,7 +11,7 @@ import sys
 import logging
 from dbus_fast.message import Message
 from dbus_fast.aio import MessageBus
-from dbus_fast.constants import BusType, MessageType
+from dbus_fast.constants import BusType, MessageType, NameFlag, RequestNameReply
 
 from .access import Access, AccessDialogs
 from .frontend import Frontend
@@ -277,7 +277,10 @@ async def main():
         logger.info("Starting portals")
         frontend = Frontend(bus)
         await frontend.watch()
-        await bus.request_name(BUS_NAME)
+        reply = await bus.request_name(BUS_NAME, NameFlag.DO_NOT_QUEUE)
+        if reply != RequestNameReply.PRIMARY_OWNER:
+            logger.error("%s is already owned, is another pyrtal running?", BUS_NAME)
+            sys.exit(1)
         gs = GlobalShortcuts(bus)
         bus.export(OBJECT_PATH, gs)
         dialogs = AccessDialogs(bus)
