@@ -1,4 +1,5 @@
 import logging
+import re
 import time
 from dbus_fast import DBusError, ErrorType, Message, Variant
 from dbus_fast.service import ServiceInterface, method, dbus_property
@@ -16,6 +17,16 @@ DEVICE_KEYBOARD = 1
 # After a permission dialog interrupts a session's typing, how long the session
 # has to stop sending key presses before it can type again, in seconds
 INTERRUPTED_QUIET_TIME = 1.0
+
+# Looser than the Flatpak rules, because applications outside a sandbox can have
+# an ID without a dot, such as "firefox"
+APP_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*")
+APP_ID_MAX_LENGTH = 255
+
+
+def _is_valid_app_id(app_id: str) -> bool:
+    return len(app_id) <= APP_ID_MAX_LENGTH and APP_ID_PATTERN.fullmatch(app_id) is not None
+
 
 class RemoteDesktopSession(XdpSession):
     def __init__(self, bus, path: str, app_id: str, on_close):
@@ -117,7 +128,18 @@ class RemoteDesktop(ServiceInterface):
 
         Anything but an explicit allow is a denial.
         """
+        if app_id and not _is_valid_app_id(app_id):
+            # It could contain sentences of its own, made to look like part of the dialog
+            logger.warning("Treating application with invalid app_id %r as unidentified", app_id)
+            app_id = ""
+
         name = app_id or "An unidentified application"
+        body = "It will be able to type into whichever window has focus."
+        if app_id:
+            # xdg-desktop-portal doesn't tell us whether it verified the ID
+            body += ("\n\nThe name is only verified for sandboxed applications, such as Flatpaks. "
+                     "Any other application can use a false one.")
+
         try:
             reply, cancelled = await self._dialogs.show([
                 handle,
@@ -125,7 +147,7 @@ class RemoteDesktop(ServiceInterface):
                 parent_window,
                 "Allow keyboard control?",
                 f"{name} wants to type into other windows.",
-                "It will be able to type into whichever window has focus.",
+                body,
                 {
                     "grant_label": Variant("s", "Allow"),
                     "deny_label": Variant("s", "Deny"),

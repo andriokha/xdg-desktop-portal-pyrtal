@@ -79,6 +79,8 @@ python3 -m pyrtal install
 
 Remote Desktop asks for permission each time an application starts a session to type into other windows. If the dialog can't be shown, access is denied.
 
+The application name in the dialog is only verified for sandboxed applications, such as Flatpaks. Any other application can tell `xdg-desktop-portal` that it is, for example, `org.keepassxc.KeePassXC`, and pyrtal can't detect that. Deny the request if you didn't just do something that needs it, such as using AutoType.
+
 While a permission dialog is open, pyrtal ignores key presses from all applications, so that an application you already allowed can't approve the dialog itself. If a dialog interrupts AutoType, the rest of the text isn't typed.
 
 This only covers pyrtal's own dialog and the permission prompts listed under Access above. An allowed application can still type into anything else that has focus, including file choosers, screen sharing pickers and terminals, so only allow applications you trust.
