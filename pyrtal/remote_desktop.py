@@ -18,6 +18,9 @@ DEVICE_KEYBOARD = 1
 # has to stop sending key presses before it can type again, in seconds
 INTERRUPTED_QUIET_TIME = 1.0
 
+# After the user denies an application, how long to deny it without asking, in seconds
+DENIED_QUIET_TIME = 30.0
+
 # Looser than the Flatpak rules, because applications outside a sandbox can have
 # an ID without a dot, such as "firefox"
 APP_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*")
@@ -28,15 +31,28 @@ def _is_valid_app_id(app_id: str) -> bool:
     return len(app_id) <= APP_ID_MAX_LENGTH and APP_ID_PATTERN.fullmatch(app_id) is not None
 
 
+def _requester(app_id: str, session_handle: str) -> tuple[str, str]:
+    """Identify an application, to limit how often it can ask the user.
+
+    Many applications outside a sandbox have no ID. They're told apart by their bus
+    connection, so that denying one doesn't deny them all. An application can get
+    around that by reconnecting, but a sandboxed one always has an ID.
+    """
+    if app_id:
+        return "app", app_id
+    # xdg-desktop-portal's handles end in session/SENDER/TOKEN
+    _, found, rest = session_handle.partition("/session/")
+    return "connection", rest.split("/")[0] if found else session_handle
+
+
 class RemoteDesktopSession(XdpSession):
     def __init__(self, bus, path: str, app_id: str, on_close):
         super().__init__(bus, path, app_id, on_close)
         self.devices = DEVICE_KEYBOARD
         # Whether the user allowed this session to type
         self.allowed = False
-        # Handles of the Start requests that are waiting for the user. There can
-        # be several: xdg-desktop-portal only refuses another Start after one succeeds.
-        self.requests: set[str] = set()
+        # Handle of the Start request that is waiting for the user
+        self.request: str | None = None
 
 
 class RemoteDesktop(ServiceInterface):
@@ -53,6 +69,10 @@ class RemoteDesktop(ServiceInterface):
         self._dialogs.on_open = self._vkbd.release_all
         # Sessions interrupted by a dialog, and when each last tried to press a key
         self._interrupted: dict[str, float] = {}
+        # Applications with a request that is waiting for the user, see _requester()
+        self._pending: set[tuple[str, str]] = set()
+        # When the user last denied each application
+        self._denied: dict[tuple[str, str], float] = {}
         self._path = path
         self._frontend = frontend
         self._frontend.on_change.append(self._close_all_sessions)
@@ -80,8 +100,8 @@ class RemoteDesktop(ServiceInterface):
             return
         del self._sessions[session.path]
         self._interrupted.pop(session.path, None)
-        for handle in session.requests:
-            self._dialogs.close(handle)
+        if session.request is not None:
+            self._dialogs.close(session.request)
         if session.allowed:
             # The session can't release its keys any more
             self._vkbd.release_all()
@@ -123,16 +143,20 @@ class RemoteDesktop(ServiceInterface):
         session.devices = requested & DEVICE_KEYBOARD
         return [0, {'devices': Variant('u', session.devices)}]
 
-    async def _ask_user(self, handle: str, app_id: str, parent_window: str) -> int:
+    def _recently_denied(self, requester: tuple[str, str]) -> bool:
+        denied = self._denied.get(requester)
+        return denied is not None and time.monotonic() - denied < DENIED_QUIET_TIME
+
+    def _record_denial(self, requester: tuple[str, str]):
+        # Drop the expired ones, so that they don't pile up
+        self._denied = {r: t for r, t in self._denied.items() if self._recently_denied(r)}
+        self._denied[requester] = time.monotonic()
+
+    async def _ask_user(self, handle: str, app_id: str, parent_window: str, requester: tuple[str, str]) -> int:
         """Ask the user to allow keyboard input. Returns a portal response code.
 
         Anything but an explicit allow is a denial.
         """
-        if app_id and not _is_valid_app_id(app_id):
-            # It could contain sentences of its own, made to look like part of the dialog
-            logger.warning("Treating application with invalid app_id %r as unidentified", app_id)
-            app_id = ""
-
         name = app_id or "An unidentified application"
         body = "It will be able to type into whichever window has focus."
         if app_id:
@@ -159,6 +183,9 @@ class RemoteDesktop(ServiceInterface):
 
         if cancelled:
             logger.info("Request cancelled for app_id '%s'", app_id)
+            if reply is not None:
+                # Otherwise an application could keep opening dialogs by cancelling each one
+                self._record_denial(requester)
             return 2
 
         if reply.message_type != MessageType.METHOD_RETURN:
@@ -168,6 +195,7 @@ class RemoteDesktop(ServiceInterface):
 
         if reply.body[0] != 0:
             logger.info("Keyboard input not allowed for app_id '%s'", app_id)
+            self._record_denial(requester)
             return 1
 
         return 0
@@ -181,11 +209,29 @@ class RemoteDesktop(ServiceInterface):
             logger.warning("Start for unknown session %s", session_handle)
             return [2, {}]
 
-        session.requests.add(handle)
+        if app_id and not _is_valid_app_id(app_id):
+            # It could contain sentences of its own, made to look like part of the dialog
+            logger.warning("Treating application with invalid app_id %r as unidentified", app_id)
+            app_id = ""
+
+        requester = _requester(app_id, session_handle)
+        if requester in self._pending:
+            # xdg-desktop-portal closes the session. If the pending request is for
+            # the same session, that ends too.
+            logger.warning("Refusing request from %s '%s', which already has one pending", *requester)
+            return [2, {}]
+        if self._recently_denied(requester):
+            logger.warning("Denying %s '%s' without asking, because it was denied less than %d seconds ago",
+                           *requester, DENIED_QUIET_TIME)
+            return [1, {}]
+
+        self._pending.add(requester)
+        session.request = handle
         try:
-            response = await self._ask_user(handle, app_id, parent_window)
+            response = await self._ask_user(handle, app_id, parent_window, requester)
         finally:
-            session.requests.discard(handle)
+            session.request = None
+            self._pending.discard(requester)
         if response != 0:
             return [response, {}]
 
