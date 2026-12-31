@@ -14,6 +14,7 @@ from dbus_fast.aio import MessageBus
 from dbus_fast.constants import BusType, MessageType
 
 from .access import Access, AccessDialogs
+from .frontend import Frontend
 from .global_shortcuts import GlobalShortcuts
 try:
     from .remote_desktop import RemoteDesktop
@@ -274,13 +275,15 @@ async def main():
 
     if args.command == "portal":
         logger.info("Starting portals")
+        frontend = Frontend(bus)
+        await frontend.watch()
         await bus.request_name(BUS_NAME)
         gs = GlobalShortcuts(bus)
         bus.export(OBJECT_PATH, gs)
         dialogs = AccessDialogs(bus)
         bus.export(OBJECT_PATH, Access(dialogs))
         if RemoteDesktop is not None:
-            bus.export(OBJECT_PATH, RemoteDesktop(bus, dialogs, args.layout))
+            bus.export(OBJECT_PATH, RemoteDesktop(bus, dialogs, frontend, OBJECT_PATH, args.layout))
         else:
             logger.warning("RemoteDesktop portal disabled (install pywayland and xkbcommon to enable): %s", _remote_desktop_error)
         bus.export(OBJECT_PATH, Pyrtal(gs))
